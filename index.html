@@ -69,6 +69,8 @@ select{font:500 .85rem var(--mono);padding:7px 28px 7px 9px;border-radius:var(--
 #list{overflow-y:auto;flex:1;min-height:0;padding:0;background:var(--panel)}
 .empty{padding:22px 20px;color:var(--muted);font-size:.86rem;line-height:1.55}
 .empty strong{color:var(--ink);font-weight:600;display:block;margin-bottom:4px}
+.grp{position:sticky;top:0;z-index:2;margin:0;display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:8px max(20px,env(safe-area-inset-left,0px));background:var(--sunk);border-bottom:1px solid var(--line);font:600 .66rem/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink)}
+.grp small{font:500 .62rem/1.3 var(--mono);letter-spacing:.08em;color:var(--muted);white-space:nowrap}
 .school{position:relative;padding:13px max(20px,env(safe-area-inset-left,0px)) 14px;border-bottom:1px solid var(--line);display:grid;gap:7px;cursor:pointer;box-shadow:inset 2px 0 0 transparent}
 .school:hover{background:var(--sunk)}
 .school.sel{background:var(--sunk);box-shadow:inset 3px 0 0 var(--accent)}
@@ -125,6 +127,7 @@ footer details[open] summary::before{content:"−"}
 .legend summary{cursor:pointer;font:500 .64rem/1.6 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .legend[open] summary{margin-bottom:4px;padding-bottom:4px;border-bottom:1px solid var(--line)}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:0;margin-right:8px;vertical-align:0}
+.legend .far{width:6px;height:6px;margin:0 9px 0 2px;border-radius:50%;background:var(--faint);opacity:.6;vertical-align:1px}
 .legend .dash{border:1.5px dashed var(--muted);background:transparent!important;border-radius:50%}
 /* Leaflet chrome, squared off to match */
 .leaflet-bar,.leaflet-touch .leaflet-bar{border:1px solid var(--line-2)!important;border-radius:var(--r)!important;box-shadow:0 6px 18px -8px rgba(15,23,32,.25)!important}
@@ -194,6 +197,7 @@ footer details[open] summary::before{content:"−"}
       <summary>How to read this</summary>
       <p>“Last distance offered” is how far from the school the furthest child admitted on distance lived. It changes every year and is not a fixed catchment. Siblings, looked-after children, faith places and priority areas are offered before distance, so the figure only tells you about the distance criterion.</p>
       <p>By default each school is judged across every year published. <b>Safe</b> means you’d have been inside the last distance (or everyone got in) in every year. <b>Mixed</b> means inside in some years but not others. <b>Just inside</b> means inside every year but by under 100 m in at least one, which is within the tool’s margin of error. <b>Unlikely</b> means outside in every year; if every miss was by under 100 m it’s marked “Just outside” instead. <b>Open</b> means everyone who applied got a place, or the last place went over 3 km away, so the school wasn’t full on distance for families nearby. A year marked “no distance places” means every place went to children in higher priority groups (often faith places), so it counts as outside. One good year on its own is a weak signal, so the card flags schools with only one year of data. Pick a single year from the menu to see that year alone.</p>
+      <p>The list starts with top-rated schools you could realistically get into (Safe, Open, Just inside, Just outside or Mixed), then the other schools within reach, then the unlikely ones, then those with no figures. Each group runs nearest first. “Top-rated” means Outstanding at the last graded inspection or, for schools with no overall grade, every area or all but one at the top grades and none below Good or Expected standard.</p>
       <p>Straight-line distances are measured here from your postcode centre (or the exact point, if you use Locate me or drop a pin) to the school’s postcode centre. Where a council doesn’t publish how it measures, straight line is assumed. Councils measure from your exact address point to a gate, entrance or site centre, so expect differences of up to about 100 m. So a school where you’re within 100 m of the cut-off is marked “Just inside” or “Just outside”: too close to call either way.</p>
       <p>Walking distances use OpenStreetMap footpaths, which won’t match a council’s own road and footpath network exactly. If the walking-route service can’t be reached, those schools are marked “Check”, as the straight line is shorter than any walk. On the map, walking-route schools show a dashed circle: the true walking area always sits inside it.</p>
       <p>Ofsted no longer gives one overall grade. Schools inspected before September 2024 keep their old grade (Outstanding to Inadequate). Those inspected from September 2024 to November 2025 have area grades only. Since November 2025 schools get a report card rating six or seven areas (seven where there’s early years provision) from Exceptional to Urgent improvement. Short “ungraded” inspections only confirm whether a school is still at its previous grade. Ofsted data is as at 30 September 2026.</p>
@@ -279,7 +283,8 @@ legend.onAdd = () => {
   <div><i style="background:${css('--bad')}"></i>Outside (Unlikely)</div>
   <div><i style="background:${css('--open')}"></i>Open: everyone offered</div>
   <div><i style="background:${css('--none')}"></i>No data, or check needed</div>
-  <div><i class="dash"></i>Walking-route school (outer limit)</div>`;
+  <div><i class="dash"></i>Walking-route school (outer limit)</div>
+  <div><i class="far"></i>Outside your search radius</div>`;
   L.DomEvent.disableClickPropagation(d);
   return d;
 };
@@ -287,6 +292,13 @@ legend.addTo(map);
 
 // ---------- school locations (built into the data by build/geocode.py) ----------
 const schools = DATA.schools.map((s, i) => ({...s, id: i, ll: s.ll || null}));
+// Two schools on one postcode share a point, so one dot would hide the other. Draw them about 30 m apart (`at`);
+// distances and rings still use the real point (`ll`).
+{
+  const sharing = {};
+  for (const s of schools) if (s.ll) (sharing[s.ll.join()] ||= []).push(s);
+  for (const g of Object.values(sharing)) g.forEach((s, i) => { s.at = g.length > 1 ? [s.ll[0], s.ll[1] + (i - (g.length - 1) / 2) * .00045] : s.ll; });
+}
 
 // ---------- cut-off logic ----------
 const isTrend = () => $('#yr').value === 'trend';
@@ -372,21 +384,53 @@ function headline(s) {
 const headTxt = h => !h ? '–' : h.s === 'distance' ? fmt(h.m) : h.s === 'all_offered' ? 'everyone offered'
                    : h.s === 'no_distance_offers' ? 'no places on distance' : 'not published';
 
+// In a search, each school in range gets an invisible click target this many pixels across around its dot,
+// so a near miss opens the school rather than dropping a new pin. Bigger for fingers than for a mouse.
+const HIT_PX = matchMedia('(pointer:coarse)').matches ? 20 : 16;
+const dotBase = () => { const z = map.getZoom(); return z <= 10 ? 2.5 : z <= 11 ? 3.5 : z <= 13 ? 5 : 6.5; };
+const inSearch = s => !!(home && s.result);
+const dotRadius = s => !home ? dotBase() : inSearch(s) ? dotBase() + 1 : Math.max(2, dotBase() - 1.5);
 function drawAllSchools() {
   schoolLayer.clearLayers();
-  for (const s of schools) {
-    if (!s.ll) continue;
-    const vv = home ? (s.result?.v || 'na') : verdict(s, null).v;
-    const z = map.getZoom(), base = z <= 10 ? 2.5 : z <= 11 ? 3.5 : z <= 13 ? 5 : 6.5;
-    const m = L.circleMarker(s.ll, {radius: home && s.result ? base + 1 : base, weight: 1.5, color: '#fff', fillColor: colour(vv), fillOpacity: home ? .95 : .7,
-                                    bubblingMouseEvents: false});   // a click selects the school, not a new pin
-    m.bindTooltip(esc(s.name) + (home && s.result ? ': ' + chipText(s.result) : ''));
-    m.on('click', () => selectSchool(s.id, true));
+  const tip = s => esc(s.name) + (inSearch(s) ? ': ' + chipText(s.result) : '');
+  const placed = schools.filter(s => s.ll), reach = placed.filter(inSearch);
+  // Click targets overlap where schools are close together, so a click on one goes to whichever school is nearest it.
+  const nearest = (s, e) => reach.reduce((a, b) => e.latlng.distanceTo(b.at) < e.latlng.distanceTo(a.at) ? b : a, s);
+  const add = (s, opts, target) => {
+    const m = L.circleMarker(s.at, {bubblingMouseEvents: false, ...opts});   // a click selects the school, not a new pin
+    if (!target) m.bindTooltip(tip(s));
+    m.on('click', e => selectSchool((target ? nearest(s, e) : s).id, true));
     schoolLayer.addLayer(m);
     // the list carries the same information, so keep hundreds of dots out of the Tab order
     m.getElement()?.setAttribute('tabindex', '-1');
     m.getElement()?.setAttribute('aria-hidden', 'true');
+    return m;
+  };
+  // Drawn bottom to top: click targets, then schools outside the search (small and faint), then schools in it.
+  for (const s of reach) add(s, {radius: HIT_PX, stroke: false, fillOpacity: 0, className: 'hit'}, true);
+  for (const s of placed) {
+    if (inSearch(s)) continue;
+    s.dot = add(s, home ? {radius: dotRadius(s), weight: 1, color: '#fff', fillColor: css('--faint'), fillOpacity: .55}
+                        : {radius: dotRadius(s), weight: 1.5, color: '#fff', fillColor: colour(verdict(s, null).v), fillOpacity: .7});
   }
+  for (const s of reach) s.dot = add(s, {radius: dotRadius(s), weight: 1.5, color: '#fff', fillColor: colour(s.result.v), fillOpacity: .95});
+  highlight();
+}
+// Zooming only changes the dots' size, so resize them rather than redrawing 1,700 markers.
+const resizeDots = () => { for (const s of schools) s.dot?.setRadius(dotRadius(s) + (s.id === selected && inSearch(s) ? 1.5 : 0)); };
+// Pick out the selected school on the map: a dark outline on its dot (the basemap is light in both themes) and a heavier ring.
+let lit = null;
+function highlight() {
+  const old = lit != null ? schools[lit] : null;
+  if (old && old.id !== selected) {
+    if (old.dot && schoolLayer.hasLayer(old.dot)) old.dot.setStyle({color: '#fff', weight: inSearch(old) || !home ? 1.5 : 1}).setRadius(dotRadius(old));
+    if (old.ring && ringLayer.hasLayer(old.ring)) old.ring.setStyle(ringStyle(old, false));
+  }
+  lit = selected;
+  const s = selected != null ? schools[selected] : null;
+  if (!s) return;
+  if (s.dot) s.dot.setStyle({color: '#0f1720', weight: 2.5}).setRadius(dotRadius(s) + (inSearch(s) ? 1.5 : 0)).bringToFront();
+  if (s.ring && ringLayer.hasLayer(s.ring)) s.ring.setStyle(ringStyle(s, true));
 }
 
 // ---------- walking distances (one table request) ----------
@@ -446,6 +490,7 @@ async function setHome(ll, label, district, how) {
   }
   setStatus(found + (walkers.length ? ' Working out walking routes…' : ''), !!outside);
   selected = null;
+  map.closePopup();   // a popup from the previous search would point at a school that may no longer be listed
   render(near.map(x => x.s));
   $('#list').scrollTop = 0; $('#panel').scrollTop = 0;
   if (walkers.length) {
@@ -474,12 +519,24 @@ function render(list) {
       s.result = {...s.result, v: 'na', chip: 'Check', label: 'Walking route unavailable. By straight line: ' + s.result.label.charAt(0).toLowerCase() + s.result.label.slice(1)};
   }
   const order = {in: 0, all: 1, edge: 2, out: 3, na: 4};
-  list.sort((a, b) => order[a.result.v] - order[b.result.v] || a.straight - b.straight);
+  // List order: what a family is most likely to want first. Top-rated schools they could realistically get into,
+  // then the other realistic ones, then the unlikely ones, then those with no figures; nearest first within each.
+  for (const s of list) {
+    const reach = s.result.v === 'in' || s.result.v === 'all' || s.result.v === 'edge';
+    s.grp = reach ? (topRated(s.of) ? 0 : 1) : s.result.v === 'out' ? 2 : 3;
+    s.shown = s.used ?? s.straight;   // the distance on the card
+  }
+  list.sort((a, b) => a.grp - b.grp || a.shown - b.shown);
+  const hasTop = list.some(s => s.grp === 0);
+  const groupName = ['Top-rated, within reach', hasTop ? 'Also within reach' : 'Within reach', 'Unlikely on distance', 'No data, or check needed'];
+  const size = list.reduce((n, s) => (n[s.grp]++, n), [0, 0, 0, 0]);
+  const cards = list.map((s, i) => (i && list[i - 1].grp === s.grp ? '' :
+    `<h2 class="grp"><span>${groupName[s.grp]} · ${size[s.grp]}</span><small>nearest first</small></h2>`) + card(s)).join('');
   const counts = list.reduce((o, s) => (o[s.result.v] = (o[s.result.v] || 0) + 1, o), {});
   const names = isTrend() ? {in: 'safe', edge: 'close or mixed', all: 'open', out: 'unlikely', na: 'no data or check'}
                           : {in: 'inside', edge: 'close', all: 'open', out: 'outside', na: 'no data or check'};
   $('#summary').innerHTML = Object.keys(order).filter(k => counts[k]).map(k => `<span class="chip c-${k}">${counts[k]} ${names[k]}</span>`).join('');
-  $('#list').innerHTML = list.length ? list.map(card).join('') :
+  $('#list').innerHTML = list.length ? cards :
     `<div class="empty"><strong>No schools in range.</strong><br>Try a larger radius. This tool covers London’s state primary schools.</div>`;
   $('#list').querySelectorAll('.school').forEach(el => {
     el.addEventListener('click', e => { if (!e.target.closest('a')) selectSchool(+el.dataset.id, false); });
@@ -499,6 +556,17 @@ const yearsAgo = iso => iso ? (Date.now() - new Date(iso)) / 3.156e10 : 0;
 const RANK = {'Exceptional': 0, 'Outstanding': 0, 'Strong standard': 1, 'Good': 1, 'Expected standard': 1,
               'Needs attention': 2, 'Requires improvement': 2, 'Urgent improvement': 3, 'Inadequate': 3};
 const toneOf = worst => ['top', 'ok', 'warn', 'bad'][worst] || 'na';
+// "Top-rated" for the list order and the chip colour: Outstanding overall (including confirmed at an ungraded
+// inspection), or, where there's no overall grade, every area or all but one at the top grades
+// (Outstanding; Strong standard or Exceptional on a report card) and none below Good / Expected standard.
+function topRated(o) {
+  if (!o || o.concern || o.safeguarding === 'Not met') return false;
+  if (o.kind === 'grade') return o.grade === 'Outstanding';
+  if (o.kind === 'ungraded') return /remains Outstanding(?! \(Concerns)/.test(o.ungraded.outcome);
+  if (o.kind !== 'areas' && o.kind !== 'card') return false;
+  const areas = o.areas || [], best = o.kind === 'card' ? ['Exceptional', 'Strong standard'] : ['Outstanding'];
+  return areas.length > 1 && areas.filter(a => best.includes(a[1])).length >= areas.length - 1 && areas.every(a => (RANK[a[1]] ?? 1) < 2);
+}
 function ofsted(o) {
   if (!o) return {tone: 'na', head: 'No Ofsted match', sub: ''};
   let head, sub = '', tone;
@@ -527,6 +595,7 @@ function ofsted(o) {
   const latest = o.ungraded?.date && o.ungraded.date > (o.date || '') ? o.ungraded.date : o.date;
   if (yearsAgo(latest) > 5) sub += ' · over 5 years ago';
   if (o.concern) { tone = 'bad'; sub += ' · ' + o.concern.toLowerCase(); }
+  if (topRated(o)) tone = 'top';
   return {tone, head, sub};
 }
 function ofstedDetail(o) {
@@ -564,14 +633,20 @@ function card(s) {
   </div>`;
 }
 
+// Rings you're outside of are drawn lighter, so the ones you're inside stand out; the selected school's is heavier.
+function ringStyle(s, sel) {
+  const walk = s.method === 'walking', out = s.result.v === 'out';
+  return {weight: (walk ? 2 : 1.5) + (sel ? 1.5 : 0), opacity: sel ? 1 : out ? .7 : 1, fillOpacity: sel ? .16 : walk || out ? .03 : .07};
+}
 function drawRings(list) {
   ringLayer.clearLayers();
+  for (const s of schools) s.ring = null;
   for (const s of list) {
     const c = s.result.c;
     if (!s.ll || !c || c.s !== 'distance' || c.m >= UNDERSUB_M) continue;
     // not clickable: a click inside a ring drops a pin on the map below
-    L.circle(s.ll, {radius: c.m, color: colour(s.result.v), weight: s.method === 'walking' ? 2 : 1.5, interactive: false,
-      dashArray: s.method === 'walking' ? '6 6' : null, fillOpacity: s.method === 'walking' ? .03 : .07}).addTo(ringLayer);
+    s.ring = L.circle(s.ll, {radius: c.m, color: colour(s.result.v), interactive: false,
+      dashArray: s.method === 'walking' ? '6 6' : null, ...ringStyle(s, false)}).addTo(ringLayer);
   }
 }
 
@@ -587,8 +662,9 @@ function markSelected(id, scroll) {
 }
 function selectSchool(id, fromMap) {
   // a second click on the open card in the list closes it
-  if (!fromMap && selected === id) { selected = null; markSelected(null, false); map.closePopup(); return; }
+  if (!fromMap && selected === id) { selected = null; markSelected(null, false); highlight(); map.closePopup(); return; }
   selected = id;
+  highlight();
   const el = markSelected(id, fromMap);
   const s = schools[id];
   if (s.ll) {
@@ -596,7 +672,7 @@ function selectSchool(id, fromMap) {
     const o = ofsted(s.of);
     const body = el ? '' : `<br>Ofsted: ${esc(o.head)}${o.sub ? ' (' + esc(o.sub) + ')' : ''}<br>${h ? 'Last distance ' + h.y + ': ' + headTxt(h) : 'No distance published'}`;
     // keep the popup clear of the search bar in the map's top corner
-    L.popup({autoPanPaddingTopLeft: [10, 70]}).setLatLng(s.ll).setContent(`<b>${esc(s.name)}</b>${body}`).openOn(map);
+    L.popup({autoPanPaddingTopLeft: [10, 70]}).setLatLng(s.at).setContent(`<b>${esc(s.name)}</b>${body}`).openOn(map);
   }
 }
 
@@ -666,7 +742,7 @@ $('#locBtn').addEventListener('click', () => {
     () => { if (seq === searchSeq) setStatus('Location was blocked or unavailable. Enter a postcode instead.', true); },
     {enableHighAccuracy: true, timeout: 15000});
 });
-map.on('zoomend', drawAllSchools);
+map.on('zoomend', resizeDots);
 const clearInputs = () => { $('#pc').value = ''; $('#mapPc').value = ''; };
 map.on('click', e => { clearInputs(); setHome([e.latlng.lat, e.latlng.lng], 'the dropped pin', null, 'map click'); });
 // Which outbound links get used. The list is re-rendered, so listen on the container.
